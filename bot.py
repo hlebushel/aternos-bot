@@ -1,3 +1,4 @@
+import asyncio
 import time
 import os
 import socket
@@ -5,13 +6,14 @@ import dns.resolver
 import vk_api
 from flask import Flask
 from threading import Thread
+from pymax import WebClient
 
 # --- ВЕБ-СЕРВЕР ДЛЯ RENDER (НЕ ДАЕТ БОТУ ЗАСНУТЬ) ---
 app = Flask('')
 
 @app.route('/')
 def home():
-    return "Бот работает"
+    return "Бот ВК + MAX работает"
 
 def run_web():
     port = int(os.environ.get("PORT", 8080))
@@ -21,15 +23,19 @@ Thread(target=run_web, daemon=True).start()
 # ----------------------------------------------------
 
 # --- НАСТРОЙКИ ---
-# Токен берётся из переменной окружения, НЕ из кода!
 VK_TOKEN = os.getenv("VK_TOKEN")
 if not VK_TOKEN:
     raise RuntimeError("❌ Переменная VK_TOKEN не задана! Установите её в панели хостинга.")
+
+MAX_USER_TOKEN = os.getenv("MAX_USER_TOKEN")
+if not MAX_USER_TOKEN:
+    raise RuntimeError("❌ Переменная MAX_USER_TOKEN не задана! Установите её в панели хостинга.")
 
 SERVER_DOMAIN = "hlebushel-omoy.aternos.me"
 CHECK_INTERVAL = 30
 TCP_TIMEOUT = 5
 REAL_PEER_ID = int(os.getenv("PEER_ID", "2000000001"))
+MAX_CHAT_ID = int(os.getenv("MAX_CHAT_ID", "-82509484885380"))
 # -----------------
 
 vk_session = vk_api.VkApi(token=VK_TOKEN)
@@ -44,9 +50,20 @@ def send_vk_message(text):
             random_id=vk_api.utils.get_random_id(),
             intent="default"
         )
-        print(f"[ВК] Сообщение отправлено!")
+        print("[ВК] Сообщение отправлено!")
     except Exception as e:
         print(f"[Ошибка ВК] {e}")
+
+
+async def send_all_messages(max_client: WebClient, text: str):
+    # Отправляем в ВК (в отдельном потоке, чтобы не тормозить цикл)
+    await asyncio.to_thread(send_vk_message, text)
+    # Отправляем в MAX
+    try:
+        await max_client.send_message(chat_id=MAX_CHAT_ID, text=text)
+        print("[MAX] Сообщение отправлено!")
+    except Exception as e:
+        print(f"[Ошибка MAX] {e}")
 
 
 def get_srv_port():
@@ -90,30 +107,38 @@ def check_server():
     return False, port
 
 
-def main():
-    print(f"Бот запущен. Чат ВК: {REAL_PEER_ID}")
-    send_vk_message("⚙️ Бот-мониторинг запущен!")
+async def monitor_loop(max_client: WebClient):
+    await asyncio.sleep(5)  # Ждём подключения к серверам MAX
+    print(f"Бот запущен. Чат ВК: {REAL_PEER_ID} | Чат MAX: {MAX_CHAT_ID}")
+    await send_all_messages(max_client, "⚙️ Бот-мониторинг запущен!")
 
     was_online = False
 
     while True:
-        is_online, port = check_server()
+        is_online, port = await asyncio.to_thread(check_server)
 
         if is_online and not was_online:
-            send_vk_message(
+            await send_all_messages(
+                max_client,
                 f"🟢 Сервер ЗАПУЩЕН!\n"
                 f"🎮 Заходите играть!\n"
                 f"📌 Адрес: {SERVER_DOMAIN}:{port}"
             )
             was_online = True
         elif not is_online and was_online:
-            send_vk_message("🔴 Сервер отключился (OFFLINE).")
+            await send_all_messages(max_client, "🔴 Сервер отключился (OFFLINE).")
             was_online = False
 
         status = f"Онлайн (порт: {port})" if is_online else "Оффлайн"
         print(f"[{time.strftime('%H:%M:%S')}] {status}")
-        time.sleep(CHECK_INTERVAL)
+        await asyncio.sleep(CHECK_INTERVAL)
+
+
+async def main():
+    max_client = WebClient(token=MAX_USER_TOKEN)
+    asyncio.create_task(monitor_loop(max_client))
+    await max_client.start()
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
