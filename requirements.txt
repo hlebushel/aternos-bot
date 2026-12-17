@@ -1,3 +1,4 @@
-vk_api
+vk-api
+maxapi-python
 dnspython
 flask
