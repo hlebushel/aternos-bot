@@ -6,7 +6,7 @@ import dns.resolver
 import vk_api
 from flask import Flask
 from threading import Thread
-from pymax import WebClient
+from pymax import WebClient, ExtraConfig
 
 # --- ВЕБ-СЕРВЕР ДЛЯ RENDER (НЕ ДАЕТ БОТУ ЗАСНУТЬ) ---
 app = Flask('')
@@ -41,7 +41,6 @@ MAX_CHAT_ID = int(os.getenv("MAX_CHAT_ID", "-82509484885380"))
 vk_session = vk_api.VkApi(token=VK_TOKEN)
 vk = vk_session.get_api()
 
-
 def send_vk_message(text):
     try:
         vk.messages.send(
@@ -54,17 +53,13 @@ def send_vk_message(text):
     except Exception as e:
         print(f"[Ошибка ВК] {e}")
 
-
 async def send_all_messages(max_client: WebClient, text: str):
-    # Отправляем в ВК (в отдельном потоке, чтобы не тормозить цикл)
     await asyncio.to_thread(send_vk_message, text)
-    # Отправляем в MAX
     try:
         await max_client.send_message(chat_id=MAX_CHAT_ID, text=text)
         print("[MAX] Сообщение отправлено!")
     except Exception as e:
         print(f"[Ошибка MAX] {e}")
-
 
 def get_srv_port():
     try:
@@ -80,7 +75,6 @@ def get_srv_port():
         print(f"[DEBUG] DNS ошибка: {e}")
         return None
 
-
 def check_tcp_connection(host, port):
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -90,7 +84,6 @@ def check_tcp_connection(host, port):
         return result == 0
     except Exception:
         return False
-
 
 def check_server():
     port = get_srv_port()
@@ -106,9 +99,8 @@ def check_server():
         pass
     return False, port
 
-
 async def monitor_loop(max_client: WebClient):
-    await asyncio.sleep(5)  # Ждём подключения к серверам MAX
+    await asyncio.sleep(5)
     print(f"Бот запущен. Чат ВК: {REAL_PEER_ID} | Чат MAX: {MAX_CHAT_ID}")
     await send_all_messages(max_client, "⚙️ Бот-мониторинг запущен!")
 
@@ -133,12 +125,15 @@ async def monitor_loop(max_client: WebClient):
         print(f"[{time.strftime('%H:%M:%S')}] {status}")
         await asyncio.sleep(CHECK_INTERVAL)
 
-
 async def main():
-    max_client = WebClient(token=MAX_USER_TOKEN)
+    max_client = WebClient(
+        extra_config=ExtraConfig(
+            token=MAX_USER_TOKEN,
+            persist_session=False
+        )
+    )
     asyncio.create_task(monitor_loop(max_client))
     await max_client.start()
-
 
 if __name__ == "__main__":
     asyncio.run(main())
