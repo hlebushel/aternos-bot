@@ -28,9 +28,6 @@ if not VK_TOKEN:
     raise RuntimeError("❌ Переменная VK_TOKEN не задана! Установите её в панели хостинга.")
 
 MAX_USER_TOKEN = os.getenv("MAX_USER_TOKEN")
-if not MAX_USER_TOKEN:
-    raise RuntimeError("❌ Переменная MAX_USER_TOKEN не задана! Установите её в панели хостинга.")
-
 SERVER_DOMAIN = "hlebushel-omoy.aternos.me"
 CHECK_INTERVAL = 30
 TCP_TIMEOUT = 5
@@ -40,6 +37,9 @@ MAX_CHAT_ID = int(os.getenv("MAX_CHAT_ID", "-82509484885380"))
 
 vk_session = vk_api.VkApi(token=VK_TOKEN)
 vk = vk_session.get_api()
+
+max_client = None
+max_ready = False
 
 def send_vk_message(text):
     try:
@@ -53,13 +53,19 @@ def send_vk_message(text):
     except Exception as e:
         print(f"[Ошибка ВК] {e}")
 
-async def send_all_messages(max_client: WebClient, text: str):
+async def send_all_messages(text: str):
+    # 1. Всегда отправляем в ВК
     await asyncio.to_thread(send_vk_message, text)
-    try:
-        await max_client.send_message(chat_id=MAX_CHAT_ID, text=text)
-        print("[MAX] Сообщение отправлено!")
-    except Exception as e:
-        print(f"[Ошибка MAX] {e}")
+    
+    # 2. Отправляем в MAX только если клиент подключён и активен
+    if max_client and max_ready:
+        try:
+            await max_client.send_message(chat_id=MAX_CHAT_ID, text=text)
+            print("[MAX] Сообщение отправлено!")
+        except Exception as e:
+            print(f"[Ошибка MAX при отправке] {e}")
+    else:
+        print("[MAX] Пропущено: клиент не подключён")
 
 def get_srv_port():
     try:
@@ -71,8 +77,7 @@ def get_srv_port():
             if port != 25565:
                 return port
         return None
-    except Exception as e:
-        print(f"[DEBUG] DNS ошибка: {e}")
+    except Exception:
         return None
 
 def check_tcp_connection(host, port):
@@ -99,9 +104,38 @@ def check_server():
         pass
     return False, port
 
-async def monitor_loop(max_client: WebClient):
+async def run_max_safely():
+    global max_client, max_ready
+    if not MAX_USER_TOKEN:
+        print("[MAX] Токен не указан, работает только ВК.")
+        return
+
+    try:
+        max_client = WebClient(
+            extra_config=ExtraConfig(
+                token=MAX_USER_TOKEN,
+                persist_session=True
+            )
+        )
+
+        @max_client.on_start
+        async def on_max_start():
+            global max_ready
+            max_ready = True
+            print("[MAX] Успешно подключён!")
+
+        await max_client.start()
+    except Exception as e:
+        max_ready = False
+        print(f"[MAX] Клиент остановлен из-за ошибки (бот продолжает работу для ВК): {e}")
+
+async def monitor_loop():
+    # Запускаем MAX в фоне с защитой от падений
+    asyncio.create_task(run_max_safely())
+    await asyncio.sleep(7)  # Даём 7 секунд на подключение MAX
+
     print(f"Бот запущен. Чат ВК: {REAL_PEER_ID} | Чат MAX: {MAX_CHAT_ID}")
-    await send_all_messages(max_client, "⚙️ Бот-мониторинг запущен!")
+    await send_all_messages("⚙️ Бот-мониторинг запущен!")
 
     was_online = False
 
@@ -110,33 +144,18 @@ async def monitor_loop(max_client: WebClient):
 
         if is_online and not was_online:
             await send_all_messages(
-                max_client,
                 f"🟢 Сервер ЗАПУЩЕН!\n"
                 f"🎮 Заходите играть!\n"
                 f"📌 Адрес: {SERVER_DOMAIN}:{port}"
             )
             was_online = True
         elif not is_online and was_online:
-            await send_all_messages(max_client, "🔴 Сервер отключился (OFFLINE).")
+            await send_all_messages("🔴 Сервер отключился (OFFLINE).")
             was_online = False
 
         status = f"Онлайн (порт: {port})" if is_online else "Оффлайн"
         print(f"[{time.strftime('%H:%M:%S')}] {status}")
         await asyncio.sleep(CHECK_INTERVAL)
 
-async def main():
-    max_client = WebClient(
-        extra_config=ExtraConfig(
-            token=MAX_USER_TOKEN,
-            persist_session=True
-        )
-    )
-
-    @max_client.on_start
-    async def handle_start():
-        asyncio.create_task(monitor_loop(max_client))
-
-    await max_client.start()
-
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(monitor_loop())
