@@ -100,7 +100,6 @@ def check_server():
     return False, port
 
 async def monitor_loop(max_client: WebClient):
-    await asyncio.sleep(5)
     print(f"Бот запущен. Чат ВК: {REAL_PEER_ID} | Чат MAX: {MAX_CHAT_ID}")
     await send_all_messages(max_client, "⚙️ Бот-мониторинг запущен!")
 
@@ -129,10 +128,14 @@ async def main():
     max_client = WebClient(
         extra_config=ExtraConfig(
             token=MAX_USER_TOKEN,
-            persist_session=False
+            persist_session=True
         )
     )
-    asyncio.create_task(monitor_loop(max_client))
+
+    @max_client.on_start
+    async def handle_start():
+        asyncio.create_task(monitor_loop(max_client))
+
     await max_client.start()
 
 if __name__ == "__main__":
